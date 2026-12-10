@@ -7,7 +7,7 @@ import { defaults, type Geometry, type Settings } from './types'
 
 type Source = { pixels: Uint8ClampedArray; width:number; height:number; original:string; name:string }
 const ranges:{key:keyof Settings;label:string;min:number;max:number;step:number;format?:(v:number)=>string}[]=[
-  {key:'colors',label:'Colors',min:6,max:36,step:1}, {key:'detail',label:'Detail',min:0,max:100,step:1,format:v=>`${v}%`}, {key:'smoothing',label:'Smoothing',min:0,max:3,step:1}, {key:'line',label:'Line weight',min:.5,max:3,step:.1,format:v=>`${v.toFixed(1)} px`}, {key:'numberSize',label:'Number size',min:60,max:300,step:5,format:v=>`${v}%`}, {key:'labels',label:'Labels per region',min:1,max:4,step:1}
+  {key:'colors',label:'Colors',min:6,max:36,step:1}, {key:'detail',label:'Detail',min:0,max:100,step:1,format:v=>`${v}%`}, {key:'smoothing',label:'Smoothing',min:0,max:3,step:1}, {key:'line',label:'Line weight',min:.5,max:3,step:.1,format:v=>`${v.toFixed(1)} px`}, {key:'numberSize',label:'Number size',min:5,max:300,step:5,format:v=>`${v}%`}, {key:'labels',label:'Labels per region',min:1,max:4,step:1}
 ]
 function App(){
  const [settings,setSettings]=useState(defaults),[resolvedSource,setResolvedSource]=useState<Source|null>(null),[source,setSource]=useState<Source|null>(null),[geometry,setGeometry]=useState<Geometry|null>(null),[view,setView]=useState<View>('Puzzle'),[stage,setStage]=useState(''),[toast,setToast]=useState(''),[dragging,setDragging]=useState(false),[preview,setPreview]=useState(''),[zoom,setZoom]=useState(1),[fitScale,setFitScale]=useState(1),[pan,setPan]=useState({x:0,y:0}),[viewport,setViewport]=useState({w:800,h:600}),[showHint,setShowHint]=useState(()=>{try{return localStorage.getItem('numbered-canvas-hint')!=='dismissed'}catch{return true}})
