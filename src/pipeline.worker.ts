@@ -1,0 +1,70 @@
+/// <reference lib="webworker" />
+import type { Geometry, Point, Region } from './types'
+
+type Lab = [number, number, number]
+const dist = (a: Lab, b: Lab) => (a[0]-b[0])**2+(a[1]-b[1])**2+(a[2]-b[2])**2
+function lab(r: number, g: number, b: number): Lab {
+  const linear = (v: number) => { v /= 255; return v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4 }
+  r=linear(r); g=linear(g); b=linear(b)
+  const f = (v: number) => v > .008856 ? Math.cbrt(v) : 7.787*v+16/116
+  const x=f((r*.4124564+g*.3575761+b*.1804375)/.95047), y=f(r*.2126729+g*.7151522+b*.072175), z=f((r*.0193339+g*.119192+b*.9503041)/1.08883)
+  return [116*y-16,500*(x-y),200*(y-z)]
+}
+function rgb(c: Lab): string {
+  let y=(c[0]+16)/116, x=c[1]/500+y, z=y-c[2]/200
+  const inv=(v:number)=>v**3>.008856?v**3:(v-16/116)/7.787
+  x=.95047*inv(x); y=inv(y); z=1.08883*inv(z)
+  const gamma=(v:number)=>Math.round(Math.max(0,Math.min(1,v<=.0031308?12.92*v:1.055*Math.pow(v,1/2.4)-.055))*255)
+  return `#${[gamma(x*3.2404542-y*1.5371385-z*.4985314),gamma(-x*.969266+y*1.8760108+z*.041556),gamma(x*.0556434-y*.2040259+z*1.0572252)].map(v=>v.toString(16).padStart(2,'0')).join('')}`
+}
+function simplify(points: number[][], tolerance: number): number[][] {
+  if(points.length<4) return points
+  const keep=new Uint8Array(points.length); keep[0]=keep[points.length-1]=1
+  const stack: number[][]=[[0,points.length-1]]
+  while(stack.length){const [a,b]=stack.pop()!; const p=points[a],q=points[b], dx=q[0]-p[0],dy=q[1]-p[1], den=dx*dx+dy*dy; let max=tolerance*tolerance, idx=-1
+    for(let i=a+1;i<b;i++){const t=den?Math.max(0,Math.min(1,((points[i][0]-p[0])*dx+(points[i][1]-p[1])*dy)/den)):0; const d=(points[i][0]-p[0]-t*dx)**2+(points[i][1]-p[1]-t*dy)**2;if(d>max){max=d;idx=i}}
+    if(idx>=0){keep[idx]=1;stack.push([a,idx],[idx,b])}}
+  return points.filter((_,i)=>keep[i])
+}
+self.onmessage = (event: MessageEvent<{pixels: Uint8ClampedArray; width:number; height:number; colors:number; detail:number; smoothing:number}>) => {
+ try {
+  const {pixels,width:w,height:h,colors,detail,smoothing}=event.data, n=w*h
+  const stage=(s:string)=>self.postMessage({stage:s})
+  stage('Quantizing colors')
+  const labs=new Float32Array(n*3), sample: Lab[]=[]
+  const stride=Math.max(1,Math.floor(n/50000))
+  for(let i=0;i<n;i++){const c=lab(pixels[i*4],pixels[i*4+1],pixels[i*4+2]);labs.set(c,i*3);if(i%stride===0)sample.push(c)}
+  const centers:Lab[]=[sample[Math.floor(sample.length/2)].slice() as Lab], nearest=new Float64Array(sample.length).fill(Infinity)
+  for(let k=1;k<colors;k++){let sum=0;for(let i=0;i<sample.length;i++){nearest[i]=Math.min(nearest[i],dist(sample[i],centers[k-1]));sum+=nearest[i]} if(sum<1)break;let target=Math.random()*sum, idx=0;while(idx<sample.length-1 && (target-=nearest[idx])>0)idx++;centers.push([...sample[idx]] as Lab)}
+  for(let iteration=0;iteration<9;iteration++){const sums=centers.map(()=>[0,0,0,0]);for(const c of sample){let best=0,d=Infinity;centers.forEach((v,j)=>{const t=dist(c,v);if(t<d){d=t;best=j}});const s=sums[best];s[0]+=c[0];s[1]+=c[1];s[2]+=c[2];s[3]++}centers.forEach((c,j)=>{const s=sums[j];if(s[3]){c[0]=s[0]/s[3];c[1]=s[1]/s[3];c[2]=s[2]/s[3]}})}
+  for(let i=centers.length-1;i>=0;i--)for(let j=0;j<i;j++)if(dist(centers[i],centers[j])<16){centers.splice(i,1);break}
+  centers.sort((a,b)=>{const ca=Math.hypot(a[1],a[2]),cb=Math.hypot(b[1],b[2]);if(ca<12&&cb<12)return a[0]-b[0];if(ca<12)return -1;if(cb<12)return 1;return (Math.atan2(a[2],a[1])+Math.PI)-(Math.atan2(b[2],b[1])+Math.PI)})
+  let map=new Uint8Array(n)
+  for(let i=0;i<n;i++){let best=0,d=Infinity;for(let j=0;j<centers.length;j++){const c=centers[j],t=(labs[i*3]-c[0])**2+(labs[i*3+1]-c[1])**2+(labs[i*3+2]-c[2])**2;if(t<d){d=t;best=j}}map[i]=best}
+  stage('Cleaning regions')
+  for(let pass=0;pass<smoothing;pass++){const out=map.slice(), counts=new Uint8Array(centers.length);for(let y=1;y<h-1;y++)for(let x=1;x<w-1;x++){counts.fill(0);const i=y*w+x;for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++)counts[map[i+dy*w+dx]]++;let best=map[i];for(let k=0;k<counts.length;k++)if(counts[k]>counts[best])best=k;out[i]=best}map=out}
+  const ids=new Int32Array(n), queue=new Int32Array(n); let components:{color:number; pixels:number[]}[]=[]
+  function label(){ids.fill(-1);components=[];for(let start=0;start<n;start++){if(ids[start]!==-1)continue;const id=components.length,color=map[start],list:number[]=[];let head=0,tail=0;queue[tail++]=start;ids[start]=id;while(head<tail){const p=queue[head++];list.push(p);const x=p%w,y=(p/w)|0;for(const q of [x>0?p-1:-1,x<w-1?p+1:-1,y>0?p-w:-1,y<h-1?p+w:-1])if(q>=0&&ids[q]===-1&&map[q]===color){ids[q]=id;queue[tail++]=q}}components.push({color,pixels:list})}}
+  const minArea=Math.max(12,Math.round(n*(0.000015+(100-detail)*0.0000012)))
+  for(let pass=0;pass<8;pass++){label();let changed=0;for(let id=0;id<components.length;id++){const comp=components[id];if(comp.pixels.length>=minArea)continue;const neighbors=new Map<number,number>();for(const p of comp.pixels){const x=p%w,y=(p/w)|0;for(const q of [x>0?p-1:-1,x<w-1?p+1:-1,y>0?p-w:-1,y<h-1?p+w:-1])if(q>=0&&ids[q]!==id){const col=map[q];neighbors.set(col,(neighbors.get(col)||0)+1)}}let best=-1, bestDist=Infinity,border=0;neighbors.forEach((count,col)=>{const d=dist(centers[comp.color],centers[col]);if(d<bestDist || (d===bestDist&&count>border)){best=col;bestDist=d;border=count}});if(best>=0){for(const p of comp.pixels)map[p]=best;changed++}}if(!changed)break}
+  label();stage('Tracing outlines')
+  const regions:Region[]=[]
+  for(let id=0;id<components.length;id++){
+    const comp=components[id], edges=new Map<number,number[]>(), vertex=(x:number,y:number)=>y*(w+1)+x
+    const add=(a:number,b:number)=>{const arr=edges.get(a);if(arr)arr.push(b);else edges.set(a,[b])}
+    for(const p of comp.pixels){const x=p%w,y=(p/w)|0;if(y===0||ids[p-w]!==id)add(vertex(x,y),vertex(x+1,y));if(x===w-1||ids[p+1]!==id)add(vertex(x+1,y),vertex(x+1,y+1));if(y===h-1||ids[p+w]!==id)add(vertex(x+1,y+1),vertex(x,y+1));if(x===0||ids[p-1]!==id)add(vertex(x,y+1),vertex(x,y))}
+    let path=''
+    while(edges.size){const start=edges.keys().next().value as number;let v=start;const pts:number[][]=[];let guard=0;do{pts.push([v%(w+1),Math.floor(v/(w+1))]);const arr=edges.get(v);if(!arr?.length)break;const next=arr.pop()!;if(!arr.length)edges.delete(v);v=next}while(v!==start&&guard++<n*4)
+      if(pts.length>=3){pts.push(pts[0]);const simple=simplify(pts,.7);if(simple.length>=4){path+=`M${simple[0][0]} ${simple[0][1]}`;for(let i=1;i<simple.length-1;i++)path+=`L${simple[i][0]} ${simple[i][1]}`;path+='Z'}}}
+    // Chamfer distance transform gives safe interior poles; boundaries are zero.
+    const distances=new Map<number,number>();for(const p of comp.pixels){const x=p%w,y=(p/w)|0;distances.set(p,(x===0||y===0||x===w-1||y===h-1||ids[p-1]!==id||ids[p+1]!==id||ids[p-w]!==id||ids[p+w]!==id)?0:1e6)}
+    const sorted=comp.pixels.slice().sort((a,b)=>a-b);for(const p of sorted){let d=distances.get(p)!;for(const [q,c] of [[p-1,1],[p-w,1],[p-w-1,1.414],[p-w+1,1.414]])if(distances.has(q))d=Math.min(d,distances.get(q)!+c);distances.set(p,d)}
+    for(let i=sorted.length-1;i>=0;i--){const p=sorted[i];let d=distances.get(p)!;for(const [q,c] of [[p+1,1],[p+w,1],[p+w+1,1.414],[p+w-1,1.414]])if(distances.has(q))d=Math.min(d,distances.get(q)!+c);distances.set(p,d)}
+    const candidates=sorted.filter(p=>distances.get(p)!>=2).sort((a,b)=>distances.get(b)!-distances.get(a)!);const points:Point[]=[]
+    for(const p of candidates){const x=p%w+.5,y=Math.floor(p/w)+.5,r=distances.get(p)!;if(points.every(v=>Math.hypot(v.x-x,v.y-y)>Math.max(v.radius,r)*2.5)){points.push({x,y,radius:r});if(points.length===4)break}}
+    if(path)regions.push({color:comp.color,path,points})
+  }
+  const used=[...new Set(regions.map(r=>r.color))].sort((a,b)=>a-b);const palette=used.map(i=>rgb(centers[i]));for(const r of regions)r.color=used.indexOf(r.color)
+  const result:Geometry={width:w,height:h,palette,regions};self.postMessage({result})
+ }catch(error){self.postMessage({error:error instanceof Error?error.message:'Processing failed'})}
+}
