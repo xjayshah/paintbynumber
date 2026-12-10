@@ -71,23 +71,59 @@ self.onmessage = (event: MessageEvent<{pixels: Uint8ClampedArray; width:number; 
   const ids=new Int32Array(n), queue=new Int32Array(n); let components:{color:number; pixels:number[]}[]=[]
   function label(){ids.fill(-1);components=[];for(let start=0;start<n;start++){if(ids[start]!==-1)continue;const id=components.length,color=map[start],list:number[]=[];let head=0,tail=0;queue[tail++]=start;ids[start]=id;while(head<tail){const p=queue[head++];list.push(p);const x=p%w,y=(p/w)|0;for(const q of [x>0?p-1:-1,x<w-1?p+1:-1,y>0?p-w:-1,y<h-1?p+w:-1])if(q>=0&&ids[q]===-1&&map[q]===color){ids[q]=id;queue[tail++]=q}}components.push({color,pixels:list})}}
   const minArea=Math.max(12,Math.round(n*(0.000015+(100-detail)*0.0000012)))
+  const distances=new Float32Array(n)
+  function measureRegions():void{
+    for(let p=0;p<n;p++){
+      const x=p%w,y=(p/w)|0,id=ids[p]
+      distances[p]=(x===0||y===0||x===w-1||y===h-1||ids[p-1]!==id||ids[p+1]!==id||ids[p-w]!==id||ids[p+w]!==id)?0:1e6
+    }
+    for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+      const p=y*w+x,id=ids[p];let d=distances[p]
+      if(x>0&&ids[p-1]===id)d=Math.min(d,distances[p-1]+1)
+      if(y>0&&ids[p-w]===id)d=Math.min(d,distances[p-w]+1)
+      if(x>0&&y>0&&ids[p-w-1]===id)d=Math.min(d,distances[p-w-1]+1.414)
+      if(x<w-1&&y>0&&ids[p-w+1]===id)d=Math.min(d,distances[p-w+1]+1.414)
+      distances[p]=d
+    }
+    for(let y=h-1;y>=0;y--)for(let x=w-1;x>=0;x--){
+      const p=y*w+x,id=ids[p];let d=distances[p]
+      if(x<w-1&&ids[p+1]===id)d=Math.min(d,distances[p+1]+1)
+      if(y<h-1&&ids[p+w]===id)d=Math.min(d,distances[p+w]+1)
+      if(x<w-1&&y<h-1&&ids[p+w+1]===id)d=Math.min(d,distances[p+w+1]+1.414)
+      if(x>0&&y<h-1&&ids[p+w-1]===id)d=Math.min(d,distances[p+w-1]+1.414)
+      distances[p]=d
+    }
+  }
   for(let pass=0;pass<8;pass++){label();let changed=0;for(let id=0;id<components.length;id++){const comp=components[id];if(comp.pixels.length>=minArea)continue;const neighbors=new Map<number,number>();for(const p of comp.pixels){const x=p%w,y=(p/w)|0;for(const q of [x>0?p-1:-1,x<w-1?p+1:-1,y>0?p-w:-1,y<h-1?p+w:-1])if(q>=0&&ids[q]!==id){const col=map[q];neighbors.set(col,(neighbors.get(col)||0)+1)}}let best=-1, bestDist=Infinity,border=0;neighbors.forEach((count,col)=>{const d=dist(centers[comp.color],centers[col]);if(d<bestDist || (d===bestDist&&count>border)){best=col;bestDist=d;border=count}});if(best>=0){for(const p of comp.pixels)map[p]=best;changed++}}if(!changed)break}
-  label();stage('Tracing outlines')
+  label();measureRegions()
+  stage('Tracing outlines')
   const regions:Region[]=[]
   for(let id=0;id<components.length;id++){
     const comp=components[id], edges=new Map<number,number[]>(), vertex=(x:number,y:number)=>y*(w+1)+x
     const add=(a:number,b:number)=>{const arr=edges.get(a);if(arr)arr.push(b);else edges.set(a,[b])}
     for(const p of comp.pixels){const x=p%w,y=(p/w)|0;if(y===0||ids[p-w]!==id)add(vertex(x,y),vertex(x+1,y));if(x===w-1||ids[p+1]!==id)add(vertex(x+1,y),vertex(x+1,y+1));if(y===h-1||ids[p+w]!==id)add(vertex(x+1,y+1),vertex(x,y+1));if(x===0||ids[p-1]!==id)add(vertex(x,y+1),vertex(x,y))}
-    let path=''
+    let path='';const loops:{path:string;points:number[][];area:number;parent:number;depth:number}[]=[]
     while(edges.size){const start=edges.keys().next().value as number;let v=start;const pts:number[][]=[];let guard=0;do{pts.push([v%(w+1),Math.floor(v/(w+1))]);const arr=edges.get(v);if(!arr?.length)break;const next=arr.pop()!;if(!arr.length)edges.delete(v);v=next}while(v!==start&&guard++<n*4)
-      if(pts.length>=3){pts.push(pts[0]);const simple=simplify(pts,1.2);if(simple.length>=4)path+=smoothContour(simple)}}
-    // Chamfer distance transform gives safe interior poles; boundaries are zero.
-    const distances=new Map<number,number>();for(const p of comp.pixels){const x=p%w,y=(p/w)|0;distances.set(p,(x===0||y===0||x===w-1||y===h-1||ids[p-1]!==id||ids[p+1]!==id||ids[p-w]!==id||ids[p+w]!==id)?0:1e6)}
-    const sorted=comp.pixels.slice().sort((a,b)=>a-b);for(const p of sorted){let d=distances.get(p)!;for(const [q,c] of [[p-1,1],[p-w,1],[p-w-1,1.414],[p-w+1,1.414]])if(distances.has(q))d=Math.min(d,distances.get(q)!+c);distances.set(p,d)}
-    for(let i=sorted.length-1;i>=0;i--){const p=sorted[i];let d=distances.get(p)!;for(const [q,c] of [[p+1,1],[p+w,1],[p+w+1,1.414],[p+w-1,1.414]])if(distances.has(q))d=Math.min(d,distances.get(q)!+c);distances.set(p,d)}
-    const candidates=sorted.filter(p=>distances.get(p)!>=2).sort((a,b)=>distances.get(b)!-distances.get(a)!);const points:Point[]=[]
-    for(const p of candidates){const x=p%w+.5,y=Math.floor(p/w)+.5,r=distances.get(p)!;if(points.every(v=>Math.hypot(v.x-x,v.y-y)>Math.max(v.radius,r)*2.5)){points.push({x,y,radius:r});if(points.length===4)break}}
-    if(path)regions.push({color:comp.color,path,points})
+      if(pts.length>=3){pts.push(pts[0]);let simple=simplify(pts,1.2);if(simple.length<4)simple=pts;let area=0;for(let i=0;i<pts.length-1;i++)area+=pts[i][0]*pts[i+1][1]-pts[i+1][0]*pts[i][1];loops.push({path:smoothContour(simple),points:pts,area:Math.abs(area),parent:-1,depth:0})}}
+    // A four-connected region can contain multiple exterior loops joined at a
+    // single vertex. Give each visible island its own label while retaining
+    // nested loops as even-odd holes.
+    const contains=(loop:number[][],x:number,y:number)=>{let inside=false;for(let i=0,j=loop.length-2;i<loop.length-1;j=i++){const a=loop[i],b=loop[j];if((a[1]>y)!==(b[1]>y)&&x<(b[0]-a[0])*(y-a[1])/(b[1]-a[1])+a[0])inside=!inside}return inside}
+    for(let i=0;i<loops.length;i++){
+      const a=loops[i].points[0],b=loops[i].points[1],dx=b[0]-a[0],dy=b[1]-a[1],length=Math.hypot(dx,dy)||1
+      const sign=(()=>{let sum=0;const pts=loops[i].points;for(let j=0;j<pts.length-1;j++)sum+=pts[j][0]*pts[j+1][1]-pts[j+1][0]*pts[j][1];return sum>=0?1:-1})()
+      const x=(a[0]+b[0])/2-sign*dy/length*.1,y=(a[1]+b[1])/2+sign*dx/length*.1
+      let parent=-1;for(let j=0;j<loops.length;j++)if(i!==j&&loops[j].area>loops[i].area&&contains(loops[j].points,x,y)&&(parent<0||loops[j].area<loops[parent].area))parent=j
+      loops[i].parent=parent
+    }
+    for(const loop of loops){let parent=loop.parent;while(parent>=0){loop.depth++;parent=loops[parent].parent}}
+    const candidates=comp.pixels.slice().sort((a,b)=>distances[b]-distances[a])
+    for(let i=0;i<loops.length;i++)if(loops[i].depth%2===0){
+      path=loops[i].path+loops.filter(loop=>loop.parent===i&&loop.depth%2===1).map(loop=>loop.path).join('')
+      const islandPoints:Point[]=[]
+      for(const p of candidates){const x=p%w+.5,y=Math.floor(p/w)+.5,r=distances[p];if(contains(loops[i].points,x,y)&&!loops.some(loop=>loop.parent===i&&contains(loop.points,x,y))&&islandPoints.every(v=>Math.hypot(v.x-x,v.y-y)>Math.max(v.radius,r)*2.5)){islandPoints.push({x,y,radius:r});if(islandPoints.length===4)break}}
+      if(islandPoints.length)regions.push({color:comp.color,path,points:islandPoints})
+    }
   }
   const used=[...new Set(regions.map(r=>r.color))].sort((a,b)=>a-b);const palette=used.map(i=>rgb(centers[i]));for(const r of regions)r.color=used.indexOf(r.color)
   const result:Geometry={width:w,height:h,palette,regions};self.postMessage({result})

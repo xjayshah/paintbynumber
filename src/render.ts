@@ -1,4 +1,4 @@
-import type { Geometry, Settings } from './types'
+import type { Geometry, Point, Region, Settings } from './types'
 
 export type View = 'Puzzle' | 'Filled' | 'Original'
 export function layout(g:Geometry, resolution:number) {
@@ -9,6 +9,36 @@ export function layout(g:Geometry, resolution:number) {
   return {width,height,scale:scale*cap,margin:margin*cap,legendWidth:legendWidth*cap,row:row*cap,columns,iw:iw*cap,ih:ih*cap}
 }
 const esc=(s:string)=>s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;')
+type Label = { x:number; y:number; size:number; number:number }
+function labelsForRegion(region:Region,settings:Settings,ctx:CanvasRenderingContext2D):Label[] {
+  const path=new Path2D(region.path),number=region.color+1,text=String(number),labels:Label[]=[]
+  const fits=(p:Point,size:number)=>{
+    ctx.font=`${size}px Arial, Helvetica, sans-serif`
+    const m=ctx.measureText(text),halfWidth=Math.max(m.width/2,m.actualBoundingBoxLeft,m.actualBoundingBoxRight),halfHeight=Math.max(size*.48,(m.actualBoundingBoxAscent+m.actualBoundingBoxDescent)/2)
+    const padding=settings.line/2+.35
+    for(const dx of [-halfWidth-padding,0,halfWidth+padding])for(const dy of [-halfHeight-padding,0,halfHeight+padding])if(!ctx.isPointInPath(path,p.x+dx,p.y+dy,'evenodd'))return false
+    return true
+  }
+  let interior:Point|undefined
+  for(const p of region.points){
+    if(labels.length>=settings.labels)break
+    if(!ctx.isPointInPath(path,p.x,p.y,'evenodd'))continue
+    interior??=p
+    const desired=Math.min(24,Math.max(3.3,p.radius*.9),16*settings.numberSize/100)
+    let size=desired
+    while(size>.5&&!fits(p,size))size*=.8
+    if(size>.5)labels.push({x:p.x,y:p.y,size,number})
+  }
+  // Thin regions cannot contain a full-sized label; keep their detail and use
+  // the smallest practical fallback rather than dropping their number.
+  if(!labels.length&&interior)labels.push({x:interior.x,y:interior.y,size:Math.max(.5,Math.min(3.3,interior.radius*.8)),number})
+  return labels
+}
+function labelContext():CanvasRenderingContext2D {
+  const ctx=document.createElement('canvas').getContext('2d')!
+  ctx.textAlign='center';ctx.textBaseline='middle'
+  return ctx
+}
 export function svgSheet(g:Geometry,s:Settings,view:View='Puzzle',original?:string):string {
   const l=layout(g,s.resolution), x=l.margin+l.legendWidth+l.margin, y=l.margin, stroke=Math.max(.7,s.line*l.scale), font='Arial, Helvetica, sans-serif'
   let svg=`<svg xmlns="http://www.w3.org/2000/svg" width="${l.width}" height="${l.height}" viewBox="0 0 ${l.width} ${l.height}"><rect width="100%" height="100%" fill="white"/>`
@@ -16,7 +46,7 @@ export function svgSheet(g:Geometry,s:Settings,view:View='Puzzle',original?:stri
   else {
     svg+=`<g transform="translate(${x} ${y}) scale(${l.scale})" stroke-linejoin="round" stroke-linecap="round">`
     for(const r of g.regions)svg+=`<path d="${r.path}" fill="${view==='Filled'?g.palette[r.color]:'white'}" fill-rule="evenodd" stroke="${view==='Filled'?'#333':'#000'}" stroke-width="${view==='Filled'?.35:s.line}"/>`
-    if(view==='Puzzle')for(const r of g.regions)for(const p of r.points.slice(0,s.labels)){const size=Math.min(24, p.radius*.9, 16*s.numberSize/100);if(size>=3.3)svg+=`<text x="${p.x}" y="${p.y}" text-anchor="middle" dominant-baseline="central" font-family="${font}" font-size="${size}" fill="black">${r.color+1}</text>`}
+    if(view==='Puzzle'){const ctx=labelContext();for(const r of g.regions)for(const p of labelsForRegion(r,s,ctx))svg+=`<text x="${p.x}" y="${p.y}" text-anchor="middle" dominant-baseline="central" font-family="${font}" font-size="${p.size}" fill="black">${p.number}</text>`}
     svg+='</g>'
   }
   svg+=`<rect x="${x}" y="${y}" width="${l.iw}" height="${l.ih}" fill="none" stroke="black" stroke-width="${stroke}"/>`
@@ -32,7 +62,7 @@ export async function canvasSheet(g:Geometry,s:Settings,view:View='Puzzle',origi
   if(view==='Original'&&original){const image=new Image();image.src=original;await image.decode();if(cancelled())throw new Error('cancelled');ctx.drawImage(image,x,y,l.iw,l.ih)}
   else {ctx.save();ctx.translate(x,y);ctx.scale(l.scale,l.scale);ctx.lineJoin='round';ctx.lineCap='round'
     for(let i=0;i<g.regions.length;i++){if(cancelled())throw new Error('cancelled');const r=g.regions[i],p=new Path2D(r.path);ctx.fillStyle=view==='Filled'?g.palette[r.color]:'white';ctx.fill(p,'evenodd');ctx.strokeStyle=view==='Filled'?'#333':'#000';ctx.lineWidth=view==='Filled'?.35:s.line;ctx.stroke(p);if(i%150===0)await new Promise<void>(resolve=>setTimeout(resolve,0))}
-    if(view==='Puzzle'){ctx.fillStyle='black';ctx.textAlign='center';ctx.textBaseline='middle';for(const r of g.regions)for(const p of r.points.slice(0,s.labels)){const size=Math.min(24,p.radius*.9,16*s.numberSize/100);if(size>=3.3){ctx.font=`${size}px Arial, Helvetica, sans-serif`;ctx.fillText(String(r.color+1),p.x,p.y)}}}ctx.restore()}
+    if(view==='Puzzle'){ctx.fillStyle='black';ctx.textAlign='center';ctx.textBaseline='middle';const measure=labelContext();for(const r of g.regions)for(const p of labelsForRegion(r,s,measure)){ctx.font=`${p.size}px Arial, Helvetica, sans-serif`;ctx.fillText(String(p.number),p.x,p.y)}}ctx.restore()}
   ctx.strokeStyle='black';ctx.lineWidth=Math.max(.7,s.line*l.scale);ctx.strokeRect(x,y,l.iw,l.ih)
   const perColumn=Math.ceil(g.palette.length/l.columns),colWidth=l.legendWidth/l.columns
   g.palette.forEach((color,i)=>{const col=Math.floor(i/perColumn),row=i%perColumn,lx=l.margin+col*colWidth,ly=l.margin+l.row*(row+.35),sw=Math.min(l.row*.58,colWidth*.38),fs=Math.min(l.row*.48,colWidth*.22);ctx.font=`${fs}px Arial, Helvetica, sans-serif`;ctx.fillStyle='black';ctx.textAlign='left';ctx.textBaseline='middle';ctx.fillText(String(i+1),lx+colWidth*.04,ly+sw/2);ctx.beginPath();ctx.roundRect(lx+colWidth*.34,ly,sw,sw,sw*.13);ctx.fillStyle=color;ctx.fill();ctx.strokeStyle='#555';ctx.lineWidth=Math.max(.7,l.scale*.35);ctx.stroke()})
