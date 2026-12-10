@@ -26,6 +26,31 @@ function simplify(points: number[][], tolerance: number): number[][] {
     if(idx>=0){keep[idx]=1;stack.push([a,idx],[idx,b])}}
   return points.filter((_,i)=>keep[i])
 }
+function smoothContour(points: number[][]): string {
+  const polygon=points.slice(0,-1)
+  let corners:number[][]=[]
+  // Limit the span of each cut so long, straight region edges keep their shape.
+  for(let i=0;i<polygon.length;i++){
+    const a=polygon[i],b=polygon[(i+1)%polygon.length]
+    const segments=Math.max(1,Math.ceil(Math.hypot(b[0]-a[0],b[1]-a[1])/4))
+    for(let j=0;j<segments;j++)corners.push([a[0]+(b[0]-a[0])*j/segments,a[1]+(b[1]-a[1])*j/segments])
+  }
+  for(let pass=0;pass<2;pass++){
+    const next:number[][]=[]
+    for(let i=0;i<corners.length;i++){
+      const a=corners[i],b=corners[(i+1)%corners.length]
+      next.push([a[0]*.75+b[0]*.25,a[1]*.75+b[1]*.25],[a[0]*.25+b[0]*.75,a[1]*.25+b[1]*.75])
+    }
+    corners=next
+  }
+  const last=corners[corners.length-1],first=corners[0]
+  let path=`M${(last[0]+first[0])/2} ${(last[1]+first[1])/2}`
+  for(let i=0;i<corners.length;i++){
+    const current=corners[i],next=corners[(i+1)%corners.length]
+    path+=`Q${current[0]} ${current[1]} ${(current[0]+next[0])/2} ${(current[1]+next[1])/2}`
+  }
+  return path+'Z'
+}
 self.onmessage = (event: MessageEvent<{pixels: Uint8ClampedArray; width:number; height:number; colors:number; detail:number; smoothing:number}>) => {
  try {
   const {pixels,width:w,height:h,colors,detail,smoothing}=event.data, n=w*h
@@ -55,7 +80,7 @@ self.onmessage = (event: MessageEvent<{pixels: Uint8ClampedArray; width:number; 
     for(const p of comp.pixels){const x=p%w,y=(p/w)|0;if(y===0||ids[p-w]!==id)add(vertex(x,y),vertex(x+1,y));if(x===w-1||ids[p+1]!==id)add(vertex(x+1,y),vertex(x+1,y+1));if(y===h-1||ids[p+w]!==id)add(vertex(x+1,y+1),vertex(x,y+1));if(x===0||ids[p-1]!==id)add(vertex(x,y+1),vertex(x,y))}
     let path=''
     while(edges.size){const start=edges.keys().next().value as number;let v=start;const pts:number[][]=[];let guard=0;do{pts.push([v%(w+1),Math.floor(v/(w+1))]);const arr=edges.get(v);if(!arr?.length)break;const next=arr.pop()!;if(!arr.length)edges.delete(v);v=next}while(v!==start&&guard++<n*4)
-      if(pts.length>=3){pts.push(pts[0]);const simple=simplify(pts,.7);if(simple.length>=4){path+=`M${simple[0][0]} ${simple[0][1]}`;for(let i=1;i<simple.length-1;i++)path+=`L${simple[i][0]} ${simple[i][1]}`;path+='Z'}}}
+      if(pts.length>=3){pts.push(pts[0]);const simple=simplify(pts,1.2);if(simple.length>=4)path+=smoothContour(simple)}}
     // Chamfer distance transform gives safe interior poles; boundaries are zero.
     const distances=new Map<number,number>();for(const p of comp.pixels){const x=p%w,y=(p/w)|0;distances.set(p,(x===0||y===0||x===w-1||y===h-1||ids[p-1]!==id||ids[p+1]!==id||ids[p-w]!==id||ids[p+w]!==id)?0:1e6)}
     const sorted=comp.pixels.slice().sort((a,b)=>a-b);for(const p of sorted){let d=distances.get(p)!;for(const [q,c] of [[p-1,1],[p-w,1],[p-w-1,1.414],[p-w+1,1.414]])if(distances.has(q))d=Math.min(d,distances.get(q)!+c);distances.set(p,d)}
