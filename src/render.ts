@@ -23,6 +23,29 @@ function labelsForRegion(region:Region,settings:Settings,ctx:CanvasRenderingCont
     if(!ctx.isPointInPath(path,p.x,p.y,'evenodd'))return false
     return true
   }
+  if(settings.maxNumberSize){
+    const padding=settings.line/2+.15,chosen:Label[]=[]
+    const fitAt=(p:Point,bold:boolean,clearance:number)=>{
+      if(!ctx.isPointInPath(path,p.x,p.y,'evenodd')||!fits(p,.01,clearance,bold))return 0
+      let low=.01,high=Math.max(4,Math.min(4096,(p.radius+1)*4))
+      while(high<4096&&fits(p,high,clearance,bold))high=Math.min(4096,high*2)
+      for(let i=0;i<12;i++){const mid=(low+high)/2;if(fits(p,mid,clearance,bold))low=mid;else high=mid}
+      return low
+    }
+    for(const seed of region.points){
+      const bold=seed.radius<12
+      let best:Point={...seed},size=fitAt(best,bold,padding)
+      const evaluate=(x:number,y:number)=>{const p={x,y,radius:seed.radius};if(chosen.some(v=>Math.hypot(v.x-x,v.y-y)<Math.max(v.size,size)*1.2))return;const candidate=fitAt(p,bold,padding);if(candidate>size+1e-4){best=p;size=candidate}}
+      // Search across plateaus in the distance transform as well as around its
+      // initial pole, then refine locally for a better text-shaped fit.
+      const span=Math.max(2,Math.min(24,seed.radius*1.5+2))
+      for(let y=-2;y<=2;y++)for(let x=-2;x<=2;x++)evaluate(seed.x+x*span/2,seed.y+y*span/2)
+      for(let step=span/4;step>=.25;step/=2){const center={...best};for(let y=-1;y<=1;y++)for(let x=-1;x<=1;x++)evaluate(center.x+x*step,center.y+y*step)}
+      if(!size){size=fitAt(best,bold,0);if(!size&&ctx.isPointInPath(path,best.x,best.y,'evenodd'))size=.01}
+      if(size){chosen.push({x:best.x,y:best.y,size,number,bold});if(chosen.length>=settings.labels)break}
+    }
+    return chosen
+  }
   let fallback:Point|undefined
   for(const p of region.points){
     if(labels.length>=settings.labels)break
