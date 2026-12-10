@@ -70,7 +70,11 @@ svg { stroke-width: 1.5px; }
 .empty { display: flex; align-items: center; gap: 10px; max-width: calc(100% - 32px); padding: 14px; border: 1px solid #26262c; border-radius: 6px; background: #17171c; color: #8f8c9c; font-size: 12px; }
 .empty > svg { flex: none; }
 .empty-actions { display: flex; align-items: center; gap: 6px; margin-left: 12px; }
-.processing { position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%); padding: 8px 10px; border: 1px solid #26262c; border-radius: 4px; background: #17171c; color: #e8e6ef; font-size: 12px; white-space: nowrap; }
+.processing { position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%); width: min(240px, calc(100% - 32px)); padding: 10px 12px; border: 1px solid #26262c; border-radius: 4px; background: #17171c; color: #e8e6ef; font-size: 12px; }
+.processing-heading { display: flex; justify-content: space-between; gap: 12px; }
+.processing-heading span:last-child { color: #8f8c9c; font-family: 'IBM Plex Mono', monospace; font-size: 11px; }
+.progress-track { height: 4px; margin-top: 9px; overflow: hidden; background: #2c2c34; border-radius: 2px; }
+.progress-fill { height: 100%; background: #9d6bff; border-radius: 2px; transition: width 130ms ease-out; }
 .viewer-footer { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding-top: 14px; }
 .canvas-note { color: #5c5a68; font-size: 11px; }
 .zoom-controls { display: flex; align-items: center; gap: 2px; padding: 3px; border: 1px solid #26262c; border-radius: 6px; background: #17171c; color: #8f8c9c; }

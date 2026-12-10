@@ -54,19 +54,19 @@ function smoothContour(points: number[][]): string {
 self.onmessage = (event: MessageEvent<{pixels: Uint8ClampedArray; width:number; height:number; colors:number; detail:number; smoothing:number}>) => {
  try {
   const {pixels,width:w,height:h,colors,detail,smoothing}=event.data, n=w*h
-  const stage=(s:string)=>self.postMessage({stage:s})
-  stage('Quantizing colors')
+  const stage=(s:string,progress:number)=>self.postMessage({stage:s,progress})
+  stage('Quantizing colors',2)
   const labs=new Float32Array(n*3), sample: Lab[]=[]
   const stride=Math.max(1,Math.floor(n/50000))
   for(let i=0;i<n;i++){const c=lab(pixels[i*4],pixels[i*4+1],pixels[i*4+2]);labs.set(c,i*3);if(i%stride===0)sample.push(c)}
   const centers:Lab[]=[sample[Math.floor(sample.length/2)].slice() as Lab], nearest=new Float64Array(sample.length).fill(Infinity)
   for(let k=1;k<colors;k++){let sum=0;for(let i=0;i<sample.length;i++){nearest[i]=Math.min(nearest[i],dist(sample[i],centers[k-1]));sum+=nearest[i]} if(sum<1)break;let target=Math.random()*sum, idx=0;while(idx<sample.length-1 && (target-=nearest[idx])>0)idx++;centers.push([...sample[idx]] as Lab)}
-  for(let iteration=0;iteration<9;iteration++){const sums=centers.map(()=>[0,0,0,0]);for(const c of sample){let best=0,d=Infinity;centers.forEach((v,j)=>{const t=dist(c,v);if(t<d){d=t;best=j}});const s=sums[best];s[0]+=c[0];s[1]+=c[1];s[2]+=c[2];s[3]++}centers.forEach((c,j)=>{const s=sums[j];if(s[3]){c[0]=s[0]/s[3];c[1]=s[1]/s[3];c[2]=s[2]/s[3]}})}
+  for(let iteration=0;iteration<9;iteration++){stage('Quantizing colors',8+iteration*2);const sums=centers.map(()=>[0,0,0,0]);for(const c of sample){let best=0,d=Infinity;centers.forEach((v,j)=>{const t=dist(c,v);if(t<d){d=t;best=j}});const s=sums[best];s[0]+=c[0];s[1]+=c[1];s[2]+=c[2];s[3]++}centers.forEach((c,j)=>{const s=sums[j];if(s[3]){c[0]=s[0]/s[3];c[1]=s[1]/s[3];c[2]=s[2]/s[3]}})}
   for(let i=centers.length-1;i>=0;i--)for(let j=0;j<i;j++)if(dist(centers[i],centers[j])<16){centers.splice(i,1);break}
   centers.sort((a,b)=>{const ca=Math.hypot(a[1],a[2]),cb=Math.hypot(b[1],b[2]);if(ca<12&&cb<12)return a[0]-b[0];if(ca<12)return -1;if(cb<12)return 1;return (Math.atan2(a[2],a[1])+Math.PI)-(Math.atan2(b[2],b[1])+Math.PI)})
   let map=new Uint8Array(n)
-  for(let i=0;i<n;i++){let best=0,d=Infinity;for(let j=0;j<centers.length;j++){const c=centers[j],t=(labs[i*3]-c[0])**2+(labs[i*3+1]-c[1])**2+(labs[i*3+2]-c[2])**2;if(t<d){d=t;best=j}}map[i]=best}
-  stage('Cleaning regions')
+  for(let i=0;i<n;i++){if(i%(Math.max(1,Math.ceil(n/10)))===0)stage('Assigning colors',26+Math.floor(i/n*14));let best=0,d=Infinity;for(let j=0;j<centers.length;j++){const c=centers[j],t=(labs[i*3]-c[0])**2+(labs[i*3+1]-c[1])**2+(labs[i*3+2]-c[2])**2;if(t<d){d=t;best=j}}map[i]=best}
+  stage('Cleaning regions',40)
   for(let pass=0;pass<smoothing;pass++){const out=map.slice(), counts=new Uint8Array(centers.length);for(let y=1;y<h-1;y++)for(let x=1;x<w-1;x++){counts.fill(0);const i=y*w+x;for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++)counts[map[i+dy*w+dx]]++;let best=map[i];for(let k=0;k<counts.length;k++)if(counts[k]>counts[best])best=k;out[i]=best}map=out}
   const ids=new Int32Array(n), queue=new Int32Array(n); let components:{color:number; pixels:number[]}[]=[]
   function label(){ids.fill(-1);components=[];for(let start=0;start<n;start++){if(ids[start]!==-1)continue;const id=components.length,color=map[start],list:number[]=[];let head=0,tail=0;queue[tail++]=start;ids[start]=id;while(head<tail){const p=queue[head++];list.push(p);const x=p%w,y=(p/w)|0;for(const q of [x>0?p-1:-1,x<w-1?p+1:-1,y>0?p-w:-1,y<h-1?p+w:-1])if(q>=0&&ids[q]===-1&&map[q]===color){ids[q]=id;queue[tail++]=q}}components.push({color,pixels:list})}}
@@ -96,15 +96,16 @@ self.onmessage = (event: MessageEvent<{pixels: Uint8ClampedArray; width:number; 
   }
   for(let pass=0;pass<8;pass++){label();let changed=0;for(let id=0;id<components.length;id++){const comp=components[id];if(comp.pixels.length>=minArea)continue;const neighbors=new Map<number,number>();for(const p of comp.pixels){const x=p%w,y=(p/w)|0;for(const q of [x>0?p-1:-1,x<w-1?p+1:-1,y>0?p-w:-1,y<h-1?p+w:-1])if(q>=0&&ids[q]!==id){const col=map[q];neighbors.set(col,(neighbors.get(col)||0)+1)}}let best=-1, bestDist=Infinity,border=0;neighbors.forEach((count,col)=>{const d=dist(centers[comp.color],centers[col]);if(d<bestDist || (d===bestDist&&count>border)){best=col;bestDist=d;border=count}});if(best>=0){for(const p of comp.pixels)map[p]=best;changed++}}if(!changed)break}
   label();measureRegions()
-  stage('Tracing outlines')
+  stage('Tracing outlines',60)
   const regions:Region[]=[]
   for(let id=0;id<components.length;id++){
+    if(id%Math.max(1,Math.ceil(components.length/40))===0)stage('Tracing outlines',60+Math.floor(id/components.length*35))
     const comp=components[id], edges=new Map<number,number[]>(), vertex=(x:number,y:number)=>y*(w+1)+x
     const add=(a:number,b:number)=>{const arr=edges.get(a);if(arr)arr.push(b);else edges.set(a,[b])}
     for(const p of comp.pixels){const x=p%w,y=(p/w)|0;if(y===0||ids[p-w]!==id)add(vertex(x,y),vertex(x+1,y));if(x===w-1||ids[p+1]!==id)add(vertex(x+1,y),vertex(x+1,y+1));if(y===h-1||ids[p+w]!==id)add(vertex(x+1,y+1),vertex(x,y+1));if(x===0||ids[p-1]!==id)add(vertex(x,y+1),vertex(x,y))}
     let path='';const loops:{path:string;points:number[][];area:number;parent:number;depth:number}[]=[]
     while(edges.size){const start=edges.keys().next().value as number;let v=start;const pts:number[][]=[];let guard=0;do{pts.push([v%(w+1),Math.floor(v/(w+1))]);const arr=edges.get(v);if(!arr?.length)break;const next=arr.pop()!;if(!arr.length)edges.delete(v);v=next}while(v!==start&&guard++<n*4)
-      if(pts.length>=3){pts.push(pts[0]);let simple=simplify(pts,1.2);if(simple.length<4)simple=pts;let area=0;for(let i=0;i<pts.length-1;i++)area+=pts[i][0]*pts[i+1][1]-pts[i+1][0]*pts[i][1];loops.push({path:smoothContour(simple),points:pts,area:Math.abs(area),parent:-1,depth:0})}}
+      if(pts.length>=3){pts.push(pts[0]);let simple=simplify(pts,1.8);if(simple.length<4)simple=pts;let area=0;for(let i=0;i<pts.length-1;i++)area+=pts[i][0]*pts[i+1][1]-pts[i+1][0]*pts[i][1];loops.push({path:smoothContour(simple),points:pts,area:Math.abs(area),parent:-1,depth:0})}}
     // A four-connected region can contain multiple exterior loops joined at a
     // single vertex. Give each visible island its own label while retaining
     // nested loops as even-odd holes.
@@ -125,7 +126,7 @@ self.onmessage = (event: MessageEvent<{pixels: Uint8ClampedArray; width:number; 
       if(islandPoints.length)regions.push({color:comp.color,path,points:islandPoints})
     }
   }
-  const used=[...new Set(regions.map(r=>r.color))].sort((a,b)=>a-b);const palette=used.map(i=>rgb(centers[i]));for(const r of regions)r.color=used.indexOf(r.color)
-  const result:Geometry={width:w,height:h,palette,regions};self.postMessage({result})
+  const used=[...new Set(map)].sort((a,b)=>a-b);const palette=used.map(i=>rgb(centers[i]));const remap=new Uint8Array(centers.length);used.forEach((color,index)=>{remap[color]=index});for(const r of regions)r.color=remap[r.color];for(let i=0;i<n;i++)map[i]=remap[map[i]]
+  const result:Geometry={width:w,height:h,palette,regions,colorMap:map};self.postMessage({result},[map.buffer])
  }catch(error){self.postMessage({error:error instanceof Error?error.message:'Processing failed'})}
 }

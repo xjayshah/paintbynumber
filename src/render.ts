@@ -42,12 +42,21 @@ function labelContext():CanvasRenderingContext2D {
   ctx.textAlign='center';ctx.textBaseline='middle'
   return ctx
 }
+function colorMapCanvas(g:Geometry):HTMLCanvasElement|null {
+  if(!g.colorMap)return null
+  const canvas=document.createElement('canvas');canvas.width=g.width;canvas.height=g.height
+  const ctx=canvas.getContext('2d');if(!ctx)throw new Error('Canvas unavailable')
+  const image=ctx.createImageData(g.width,g.height),colors=g.palette.map(c=>[parseInt(c.slice(1,3),16),parseInt(c.slice(3,5),16),parseInt(c.slice(5,7),16)])
+  for(let i=0;i<g.colorMap.length;i++){const c=colors[g.colorMap[i]],p=i*4;image.data[p]=c[0];image.data[p+1]=c[1];image.data[p+2]=c[2];image.data[p+3]=255}
+  ctx.putImageData(image,0,0);return canvas
+}
 export function svgSheet(g:Geometry,s:Settings,view:View='Puzzle',original?:string,maxArea=16500000):string {
   const l=layout(g,s.resolution,maxArea), x=l.margin+l.legendWidth+l.margin, y=l.margin, stroke=Math.max(.7,s.line*l.scale), font='Arial, Helvetica, sans-serif'
   let svg=`<svg xmlns="http://www.w3.org/2000/svg" width="${l.width}" height="${l.height}" viewBox="0 0 ${l.width} ${l.height}"><rect width="100%" height="100%" fill="white"/>`
   if(view==='Original'&&original) svg+=`<image href="${esc(original)}" x="${x}" y="${y}" width="${l.iw}" height="${l.ih}" preserveAspectRatio="none"/>`
   else {
     svg+=`<g transform="translate(${x} ${y}) scale(${l.scale})" stroke-linejoin="round" stroke-linecap="round">`
+    if(view==='Filled'){const underlay=colorMapCanvas(g);if(underlay)svg+=`<image href="${underlay.toDataURL('image/png')}" width="${g.width}" height="${g.height}" preserveAspectRatio="none"/>`}
     for(const r of g.regions)svg+=`<path d="${r.path}" fill="${view==='Filled'?g.palette[r.color]:'white'}" fill-rule="evenodd" stroke="${view==='Filled'?'#333':'#000'}" stroke-width="${view==='Filled'?.35:s.line}"/>`
     if(view==='Puzzle'){const ctx=labelContext();for(const r of g.regions)for(const p of labelsForRegion(r,s,ctx))svg+=`<text x="${p.x}" y="${p.y}" text-anchor="middle" dominant-baseline="central" font-family="${font}" font-size="${p.size}" fill="black">${p.number}</text>`}
     svg+='</g>'
@@ -64,6 +73,7 @@ export async function canvasSheet(g:Geometry,s:Settings,view:View='Puzzle',origi
   const x=l.margin+l.legendWidth+l.margin,y=l.margin
   if(view==='Original'&&original){const image=new Image();image.src=original;await image.decode();if(cancelled())throw new Error('cancelled');ctx.drawImage(image,x,y,l.iw,l.ih)}
   else {ctx.save();ctx.translate(x,y);ctx.scale(l.scale,l.scale);ctx.lineJoin='round';ctx.lineCap='round'
+    if(view==='Filled'){const underlay=colorMapCanvas(g);if(underlay){ctx.save();ctx.imageSmoothingEnabled=false;ctx.drawImage(underlay,0,0);ctx.restore()}}
     for(let i=0;i<g.regions.length;i++){if(cancelled())throw new Error('cancelled');const r=g.regions[i],p=new Path2D(r.path);ctx.fillStyle=view==='Filled'?g.palette[r.color]:'white';ctx.fill(p,'evenodd');ctx.strokeStyle=view==='Filled'?'#333':'#000';ctx.lineWidth=view==='Filled'?.35:s.line;ctx.stroke(p);if(i%150===0)await new Promise<void>(resolve=>setTimeout(resolve,0))}
     if(view==='Puzzle'){ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillStyle='black';const measure=labelContext();for(let i=0;i<g.regions.length;i++){if(cancelled())throw new Error('cancelled');for(const p of labelsForRegion(g.regions[i],s,measure)){ctx.font=`${p.size}px Arial, Helvetica, sans-serif`;ctx.fillText(String(p.number),p.x,p.y)}if(i%150===0)await new Promise<void>(resolve=>setTimeout(resolve,0))}}ctx.restore()}
   ctx.strokeStyle='black';ctx.lineWidth=Math.max(.7,s.line*l.scale);ctx.strokeRect(x,y,l.iw,l.ih)
